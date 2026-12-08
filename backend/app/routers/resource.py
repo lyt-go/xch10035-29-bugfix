@@ -82,6 +82,16 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     return entry
 
 
+@router.get("/archive_report/{entry_id}/archive-request")
+def archive_request_status(entry_id: int) -> dict[str, Any]:
+    """掉线重进：区分原归档请求是可继续等待、需重新办理还是已归档。"""
+    service = require_service("archive_report")
+    status = service.request_status(entry_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail=f"档案记录 {entry_id} 不存在或已归档")
+    return status
+
+
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
@@ -94,5 +104,5 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload.remark)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

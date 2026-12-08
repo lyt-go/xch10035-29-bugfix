@@ -60,6 +60,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'archive_report'"
+              class="link"
+              type="button"
+              :data-testid="`request-status-${row.id}`"
+              @click="checkRequestStatus(row)"
+            >
+              归档请求状态
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -73,9 +82,9 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <label v-for="field in createFields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="requiredCreateFields.includes(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -88,6 +97,7 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span v-if="infoMessage" class="info-text">{{ infoMessage }}</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -99,6 +109,7 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  fetchArchiveRequestStatus,
   listEntries,
   moduleMeta,
   runAction as applyAction,
@@ -110,8 +121,13 @@ const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const infoMessage = ref('')
 const filters = ref<Record<string, string>>({})
-const filterFields = meta.fields.slice(0, 3)
+const readonlyFields = new Set(meta.readonlyFields ?? [])
+const createFields = meta.fields.filter((field) => !readonlyFields.has(field))
+const requiredCreateFields = meta.fields.slice(0, 3).filter((field) => !readonlyFields.has(field))
+// 派生/系统字段不参与检索，避免按只读标注过滤导致查不到数据
+const filterFields = meta.fields.slice(0, 3).filter((field) => !readonlyFields.has(field))
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
@@ -120,7 +136,7 @@ const stats = computed(() => [
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
   {
     label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
+    value: rows.value.filter((row) => String(row.status) === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
   },
 ])
 const statusSummary = computed(() =>
@@ -145,8 +161,9 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFields.map((field) => [field, '']))
   errorMessage.value = ''
+  infoMessage.value = ''
   showCreate.value = true
 }
 
@@ -165,14 +182,42 @@ async function submitCreate() {
   }
 }
 
+function promptForAction(action: string): string | null | undefined {
+  const prompt = meta.actionPrompts?.[action]
+  if (!prompt) return undefined
+  const answer = window.prompt(prompt.placeholder ? `${prompt.label}：\n${prompt.placeholder}` : `${prompt.label}：`)
+  if (answer === null) return null
+  const trimmed = answer.trim()
+  if (prompt.required && !trimmed) {
+    errorMessage.value = `${prompt.label}不能为空`
+    return null
+  }
+  return trimmed
+}
+
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  infoMessage.value = ''
+  const remark = promptForAction(action)
+  if (remark === null) return
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, remark ?? undefined)
     if (!result.ok) throw new Error(result.message)
+    infoMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+async function checkRequestStatus(row: EntryRow) {
+  errorMessage.value = ''
+  infoMessage.value = ''
+  try {
+    const status = await fetchArchiveRequestStatus(Number(row.id))
+    infoMessage.value = `归档请求状态：${status.label}（当前版本 V${status['当前版本号']}）。${status.guide}`
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '归档请求状态读取失败'
   }
 }
 

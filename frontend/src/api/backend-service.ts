@@ -38,11 +38,29 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  remark?: string,
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, remark: remark ?? null }),
   })
+  return await response.json()
+}
+
+export type ArchiveRequestStatus = {
+  档案id: number
+  档案编号: string
+  当前状态: string
+  当前版本号: number
+  state: 'waiting' | 'redo' | 'archived' | 'none'
+  label: string
+  guide: string
+  归档回执号: string
+}
+
+export async function fetchArchiveRequestStatus(id: number): Promise<ArchiveRequestStatus> {
+  const response = await request(`/api/archive_report/${id}/archive-request`)
+  if (!response.ok) throw new Error('归档请求状态读取失败')
   return await response.json()
 }
 
